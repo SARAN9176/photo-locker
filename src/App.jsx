@@ -183,7 +183,7 @@ function App() {
     return (
       <div className="lock-container">
         <div className="lock-card">
-          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Photo Locker logo" className="lock-logo" />
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="Photo Locker logo" className="lock-logo" />
           <h2>{savedPin ? 'Vault Locked' : 'Setup Photo Vault'}</h2>
           <p className="subtitle">
             {savedPin
@@ -216,7 +216,7 @@ function App() {
     <div className="app-container">
       <header className="navbar">
         <div className="brand">
-          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Photo Locker logo" className="brand-logo" />
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="Photo Locker logo" className="brand-logo" />
           <div>
             <h1>Private Vault</h1>
             <small>{photos.length} Photos • Auto-lock 60s</small>
