@@ -3,12 +3,13 @@ import { savePhotoToDB, getAllPhotosFromDB, deletePhotoFromDB } from './db';
 import './App.css';
 
 const ALBUMS = ['All', 'Personal', 'Documents', 'Favorites'];
+const LOGO_SRC = `${import.meta.env.BASE_URL}logo.png`;
 
 function App() {
   const [savedPin, setSavedPin] = useState(localStorage.getItem('locker_pin') || '');
   const [decoyPin, setDecoyPin] = useState(localStorage.getItem('decoy_pin') || '');
   const [pinInput, setPinInput] = useState('');
-  
+
   // authMode: 'locked' | 'real' | 'decoy'
   const [authMode, setAuthMode] = useState('locked');
   const [error, setError] = useState('');
@@ -171,6 +172,12 @@ function App() {
     link.click();
   };
 
+  // Prevent broken image icon if logo hasn't been placed yet
+  const handleLogoError = (e) => {
+    e.currentTarget.onerror = null;
+    e.currentTarget.src = `${import.meta.env.BASE_URL}favicon.png`;
+  };
+
   // Filter photos by album & search query
   const filteredPhotos = photos.filter((photo) => {
     const matchesAlbum = activeAlbum === 'All' || photo.album === activeAlbum;
@@ -184,9 +191,10 @@ function App() {
       <div className="lock-container">
         <div className="lock-card">
           <img
-            src={`${import.meta.env.BASE_URL}logo.webp`}
+            src={LOGO_SRC}
             alt="Private Vault logo"
             className="lock-logo"
+            onError={handleLogoError}
           />
           <h2>{savedPin ? 'Vault Locked' : 'Setup Photo Vault'}</h2>
           <p className="subtitle">
@@ -220,7 +228,12 @@ function App() {
     <div className="app-container">
       <header className="navbar">
         <div className="brand">
-          <img src={`${import.meta.env.BASE_URL}logo.webp`} alt="Private Vault logo" className="brand-logo" />
+          <img
+            src={LOGO_SRC}
+            alt="Private Vault logo"
+            className="brand-logo"
+            onError={handleLogoError}
+          />
           <div>
             <h1>Private Vault</h1>
             <small>{photos.length} Photos • Auto-lock 60s</small>
