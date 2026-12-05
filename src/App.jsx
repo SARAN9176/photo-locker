@@ -3,7 +3,6 @@ import { savePhotoToDB, getAllPhotosFromDB, deletePhotoFromDB } from './db';
 import './App.css';
 
 const ALBUMS = ['All', 'Personal', 'Documents', 'Favorites'];
-const LOGO_SRC = `${import.meta.env.BASE_URL}${encodeURIComponent('Glossy Photo Lock Icon.png')}`;
 
 function App() {
   const [savedPin, setSavedPin] = useState(localStorage.getItem('locker_pin') || '');
@@ -172,12 +171,6 @@ function App() {
     link.click();
   };
 
-  // Fallback if image fails to load
-  const handleLogoError = (e) => {
-    e.currentTarget.onerror = null;
-    e.currentTarget.src = `${import.meta.env.BASE_URL}favicon.png`;
-  };
-
   // Filter photos by album & search query
   const filteredPhotos = photos.filter((photo) => {
     const matchesAlbum = activeAlbum === 'All' || photo.album === activeAlbum;
@@ -185,17 +178,11 @@ function App() {
     return matchesAlbum && matchesSearch;
   });
 
-  // LOCK SCREEN (PHOTO LOCKER)
+  // LOCK SCREEN
   if (authMode === 'locked') {
     return (
       <div className="lock-container">
         <div className="lock-card">
-          <img
-            src={LOGO_SRC}
-            alt="Photo Locker logo"
-            className="lock-logo"
-            onError={handleLogoError}
-          />
           <h2>{savedPin ? 'Vault Locked' : 'Setup Photo Vault'}</h2>
           <p className="subtitle">
             {savedPin
@@ -223,17 +210,11 @@ function App() {
     );
   }
 
-  // UNLOCKED GALLERY SCREEN (PRIVATE VAULT)
+  // UNLOCKED GALLERY SCREEN
   return (
     <div className="app-container">
       <header className="navbar">
         <div className="brand">
-          <img
-            src={LOGO_SRC}
-            alt="Private Vault logo"
-            className="brand-logo"
-            onError={handleLogoError}
-          />
           <div>
             <h1>Private Vault</h1>
             <small>{photos.length} Photos • Auto-lock 60s</small>
