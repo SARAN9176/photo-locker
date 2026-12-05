@@ -3,7 +3,7 @@ import { savePhotoToDB, getAllPhotosFromDB, deletePhotoFromDB } from './db';
 import './App.css';
 
 const ALBUMS = ['All', 'Personal', 'Documents', 'Favorites'];
-const LOGO_SRC = `${import.meta.env.BASE_URL}logo.png`;
+const LOGO_SRC = `${import.meta.env.BASE_URL}${encodeURIComponent('Glossy Photo Lock Icon.png')}`;
 
 function App() {
   const [savedPin, setSavedPin] = useState(localStorage.getItem('locker_pin') || '');
@@ -172,7 +172,7 @@ function App() {
     link.click();
   };
 
-  // Prevent broken image icon if logo hasn't been placed yet
+  // Fallback if image fails to load
   const handleLogoError = (e) => {
     e.currentTarget.onerror = null;
     e.currentTarget.src = `${import.meta.env.BASE_URL}favicon.png`;
@@ -185,14 +185,14 @@ function App() {
     return matchesAlbum && matchesSearch;
   });
 
-  // LOCK SCREEN
+  // LOCK SCREEN (PHOTO LOCKER)
   if (authMode === 'locked') {
     return (
       <div className="lock-container">
         <div className="lock-card">
           <img
             src={LOGO_SRC}
-            alt="Private Vault logo"
+            alt="Photo Locker logo"
             className="lock-logo"
             onError={handleLogoError}
           />
@@ -223,7 +223,7 @@ function App() {
     );
   }
 
-  // UNLOCKED GALLERY SCREEN
+  // UNLOCKED GALLERY SCREEN (PRIVATE VAULT)
   return (
     <div className="app-container">
       <header className="navbar">
