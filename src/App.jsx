@@ -167,7 +167,7 @@ function App() {
   const handleDownload = (photo) => {
     const link = document.createElement('a');
     link.href = photo.url;
-    link.download = photo.name || 'vault-photo.png';
+    link.download = photo.name || "C:\Saran EDU\photo-locker\public\logo.png";
     link.click();
   };
 
