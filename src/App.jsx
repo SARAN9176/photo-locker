@@ -183,33 +183,11 @@ function App() {
     return (
       <div className="lock-container">
         <div className="lock-card">
-          <svg
+          <img
+            src={`${import.meta.env.BASE_URL}logo.webp`}
+            alt="Private Vault logo"
             className="lock-logo"
-            viewBox="0 0 32 36"
-            role="img"
-            aria-label="Photo Locker shield"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M16 2.5 28 7v9.2c0 8.1-5.1 13.8-12 17.3C9.1 30 4 24.3 4 16.2V7l12-4.5Z"
-              fill="#38BDF8"
-              stroke="#93C5FD"
-              strokeWidth="1.5"
-            />
-            <path
-              d="M16 5.5v24.8c5.3-3.1 9-7.7 9-14.1V9.1L16 5.5Z"
-              fill="#2563EB"
-              opacity=".72"
-            />
-            <path
-              d="m10.2 17.7 3.7 3.7 7.9-8"
-              fill="none"
-              stroke="#EAF7FF"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          />
           <h2>{savedPin ? 'Vault Locked' : 'Setup Photo Vault'}</h2>
           <p className="subtitle">
             {savedPin
@@ -242,7 +220,7 @@ function App() {
     <div className="app-container">
       <header className="navbar">
         <div className="brand">
-          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Photo Locker logo" className="brand-logo" />
+          <img src={`${import.meta.env.BASE_URL}logo.webp`} alt="Private Vault logo" className="brand-logo" />
           <div>
             <h1>Private Vault</h1>
             <small>{photos.length} Photos • Auto-lock 60s</small>
