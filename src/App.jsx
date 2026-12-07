@@ -1,61 +1,118 @@
+
 import React, { useState, useEffect, useCallback } from 'react';
-import { savePhotoToDB, getAllPhotosFromDB, deletePhotoFromDB } from './db';
+import {
+  savePhotoToDB,
+  getAllPhotosFromDB,
+  deletePhotoFromDB,
+  saveSettingToDB,
+  getSettingFromDB
+} from './db';
 import './App.css';
 
-const ALBUMS = ['All', 'Personal', 'Documents', 'Favorites'];
+// Secure PIN hashing
+const hashPin = async (pin, saltText) => {
+  const encoder = new TextEncoder();
+  const salt = saltText
+    ? Uint8Array.from(atob(saltText), c => c.charCodeAt(0))
+    : crypto.getRandomValues(new Uint8Array(16));
+
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations: 310000,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    256
+  );
+
+  const hash = btoa(
+    String.fromCharCode(...new Uint8Array(bits))
+  );
+
+  return {
+    salt: btoa(String.fromCharCode(...salt)),
+    hash
+  };
+};
+
+const verifyPin = async (pin, saved) => {
+  if (!saved?.salt || !saved?.hash) return false;
+
+  const result = await hashPin(pin, saved.salt);
+  return result.hash === saved.hash;
+};
 
 function App() {
-  const [savedPin, setSavedPin] = useState(localStorage.getItem('locker_pin') || '');
-  const [decoyPin, setDecoyPin] = useState(localStorage.getItem('decoy_pin') || '');
-  const [pinInput, setPinInput] = useState('');
+  const [loginPin, setLoginPin] = useState(null);
+  const [vaultPin, setVaultPin] = useState(null);
 
-  // authMode: 'locked' | 'real' | 'decoy'
-  const [authMode, setAuthMode] = useState('locked');
+  const [screen, setScreen] = useState('setup');
+  const [inputPin, setInputPin] = useState('');
+  const [newPin, setNewPin] = useState('');
   const [error, setError] = useState('');
 
   const [photos, setPhotos] = useState([]);
-  const [activeAlbum, setActiveAlbum] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState(null);
 
-  // Settings Modal States
-  const [showSettings, setShowSettings] = useState(false);
-  const [newPin, setNewPin] = useState('');
-  const [newDecoyPin, setNewDecoyPin] = useState('');
+  const [showChangeLogin, setShowChangeLogin] = useState(false);
+  const [showChangeVault, setShowChangeVault] = useState(false);
 
-  // Load real photos only if authMode === 'real'
-  const loadPhotos = useCallback(async () => {
-    if (authMode === 'real') {
-      const stored = await getAllPhotosFromDB();
-      setPhotos(stored);
-    } else if (authMode === 'decoy') {
-      setPhotos([]); // Decoy mode shows an empty vault
-    }
-  }, [authMode]);
+  const [currentPin, setCurrentPin] = useState('');
+  const [loading, setLoading] = useState(false);
 
+  // Load saved PIN settings
   useEffect(() => {
-    if (authMode !== 'locked') {
-      loadPhotos();
-    }
-  }, [authMode, loadPhotos]);
+    const loadSettings = async () => {
+      try {
+        const login = await getSettingFromDB('loginPin');
+        const vault = await getSettingFromDB('vaultPin');
 
-  // Auto-Lock after 60 seconds
+        setLoginPin(login);
+        setVaultPin(vault);
+        setScreen(login ? 'login' : 'setup');
+      } catch {
+        setError('Unable to load settings.');
+      }
+    };
+
+    loadSettings();
+  }, []);
+
+  // Clear photos from memory when leaving vault
+  const lockVault = useCallback(() => {
+    setPhotos([]);
+    setSelectedPhoto(null);
+    setScreen('home');
+    setInputPin('');
+    setError('');
+  }, []);
+
+  // Auto-lock after 60 seconds of inactivity
   useEffect(() => {
-    if (authMode === 'locked') return;
+    if (screen !== 'gallery') return;
 
     let timer;
+
     const resetTimer = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        setAuthMode('locked');
-        setSelectedPhoto(null);
-        setShowSettings(false);
-      }, 60000);
+      timer = setTimeout(lockVault, 60000);
     };
 
     window.addEventListener('mousemove', resetTimer);
     window.addEventListener('keydown', resetTimer);
     window.addEventListener('click', resetTimer);
+    window.addEventListener('touchstart', resetTimer);
+
     resetTimer();
 
     return () => {
@@ -63,146 +120,212 @@ function App() {
       window.removeEventListener('mousemove', resetTimer);
       window.removeEventListener('keydown', resetTimer);
       window.removeEventListener('click', resetTimer);
+      window.removeEventListener('touchstart', resetTimer);
     };
-  }, [authMode]);
+  }, [screen, lockVault]);
 
-  // Unlock Handler
-  const handlePinSubmit = (e) => {
+  // Create first Login PIN
+  const handleCreateLogin = async (e) => {
     e.preventDefault();
-    if (pinInput.length < 4) {
+    setError('');
+
+    if (inputPin.length < 4) {
       setError('Please enter at least 4 digits.');
       return;
     }
 
-    if (!savedPin) {
-      localStorage.setItem('locker_pin', pinInput);
-      setSavedPin(pinInput);
-      setAuthMode('real');
-      setPinInput('');
-      setError('');
-    } else if (pinInput === savedPin) {
-      setAuthMode('real');
-      setPinInput('');
-      setError('');
-    } else if (decoyPin && pinInput === decoyPin) {
-      setAuthMode('decoy');
-      setPinInput('');
-      setError('');
-    } else {
-      setError('Incorrect PIN. Please try again.');
-      setPinInput('');
+    try {
+      const hashed = await hashPin(inputPin);
+      await saveSettingToDB('loginPin', hashed);
+
+      setLoginPin(hashed);
+      setInputPin('');
+      setScreen('login');
+    } catch {
+      setError('Unable to create Login PIN.');
     }
   };
 
-  // Save Security Settings (Real PIN & Decoy PIN)
-  const handleSaveSettings = (e) => {
+  // Application Login
+  const handleLogin = async (e) => {
     e.preventDefault();
-    if (newPin) {
-      if (newPin.length < 4) return alert('The Master PIN must be at least 4 digits.');
-      if (newPin === decoyPin || newPin === newDecoyPin) {
-        return alert('The Master PIN and Decoy PIN must be different.');
-      }
-      localStorage.setItem('locker_pin', newPin);
-      setSavedPin(newPin);
-    }
+    setError('');
 
-    if (newDecoyPin) {
-      if (newDecoyPin.length < 4) return alert('The Decoy PIN must be at least 4 digits.');
-      if (newDecoyPin === savedPin || newDecoyPin === newPin) {
-        return alert('The Decoy PIN and Master PIN must be different.');
-      }
-      localStorage.setItem('decoy_pin', newDecoyPin);
-      setDecoyPin(newDecoyPin);
-    }
+    const valid = await verifyPin(inputPin, loginPin);
 
-    setNewPin('');
-    setNewDecoyPin('');
-    setShowSettings(false);
-    alert('Security settings updated!');
+    if (valid) {
+      setInputPin('');
+      setScreen('home');
+    } else {
+      setError('Incorrect Login PIN. Please try again.');
+      setInputPin('');
+    }
   };
 
-  // Upload Photo into current selected album
-  const handlePhotoUpload = (e) => {
-    const files = Array.from(e.target.files);
-    const targetAlbum = activeAlbum === 'All' ? 'Personal' : activeAlbum;
+  // Create first Vault PIN or unlock existing Vault
+  const handleVaultSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
 
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const newPhoto = {
+    if (inputPin.length < 4) {
+      setError('Please enter at least 4 digits.');
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      if (!vaultPin) {
+        const hashed = await hashPin(inputPin);
+        await saveSettingToDB('vaultPin', hashed);
+        setVaultPin(hashed);
+      } else {
+        const valid = await verifyPin(inputPin, vaultPin);
+
+        if (!valid) {
+          setError('Incorrect Vault PIN. Please try again.');
+          setInputPin('');
+          setLoading(false);
+          return;
+        }
+      }
+
+      const storedPhotos = await getAllPhotosFromDB();
+      setPhotos(storedPhotos);
+      setInputPin('');
+      setScreen('gallery');
+    } catch {
+      setError('Unable to open Vault. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Upload photos
+  const handlePhotoUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+
+    try {
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+
+        const url = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+
+        const photo = {
           id: Date.now() + Math.random(),
           name: file.name,
-          url: reader.result,
-          album: targetAlbum,
+          url,
           size: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
           date: new Date().toLocaleDateString()
         };
 
-        if (authMode === 'real') {
-          await savePhotoToDB(newPhoto);
-          loadPhotos();
-        } else {
-          // Temporary state only in decoy mode
-          setPhotos((prev) => [newPhoto, ...prev]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+        await savePhotoToDB(photo);
+      }
+
+      setPhotos(await getAllPhotosFromDB());
+    } catch {
+      setError('Unable to upload photos.');
+    }
+
+    e.target.value = '';
   };
 
-  // Delete Photo
+  // Delete photo
   const handleDelete = async (id) => {
-    if (authMode === 'real') {
+    try {
       await deletePhotoFromDB(id);
-      loadPhotos();
-    } else {
-      setPhotos((prev) => prev.filter((p) => p.id !== id));
-    }
-    if (selectedPhoto && selectedPhoto.id === id) {
-      setSelectedPhoto(null);
+      setPhotos(await getAllPhotosFromDB());
+
+      if (selectedPhoto?.id === id) {
+        setSelectedPhoto(null);
+      }
+    } catch {
+      setError('Unable to delete photo.');
     }
   };
 
-  // Download Photo
+  // Download photo
   const handleDownload = (photo) => {
     const link = document.createElement('a');
     link.href = photo.url;
-    link.download = photo.name || 'logo.png';
+    link.download = photo.name || 'vault-photo.png';
     link.click();
   };
 
-  // Filter photos by album & search query
-  const filteredPhotos = photos.filter((photo) => {
-    const matchesAlbum = activeAlbum === 'All' || photo.album === activeAlbum;
-    const matchesSearch = photo.name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesAlbum && matchesSearch;
-  });
+  // Change PIN
+  const handleChangePin = async (e, type) => {
+    e.preventDefault();
+    setError('');
 
-  // LOCK SCREEN
-  if (authMode === 'locked') {
+    if (newPin.length < 4) {
+      setError('New PIN must contain at least 4 digits.');
+      return;
+    }
+
+    try {
+      const hashed = await hashPin(newPin);
+
+      if (type === 'login') {
+        if (!await verifyPin(currentPin, loginPin)) {
+          setError('Current Login PIN is incorrect.');
+          return;
+        }
+
+        await saveSettingToDB('loginPin', hashed);
+        setLoginPin(hashed);
+        setShowChangeLogin(false);
+      } else {
+        if (!await verifyPin(currentPin, vaultPin)) {
+          setError('Current Vault PIN is incorrect.');
+          return;
+        }
+
+        await saveSettingToDB('vaultPin', hashed);
+        setVaultPin(hashed);
+        setShowChangeVault(false);
+      }
+
+      setCurrentPin('');
+      setNewPin('');
+      setError('');
+      alert('PIN updated successfully.');
+    } catch {
+      setError('Unable to update PIN.');
+    }
+  };
+
+  // Create Login Screen
+  if (screen === 'setup') {
     return (
       <div className="lock-container">
         <div className="lock-card">
-          <h2>{savedPin ? 'Vault Locked' : 'Setup Photo Vault'}</h2>
+          <div className="lock-icon">🔑</div>
+          <h2>Create Login PIN</h2>
           <p className="subtitle">
-            {savedPin
-              ? 'Enter your PIN to unlock your vault.'
-              : 'Create a 4 to 6-digit Master PIN.'}
+            Create your application Login PIN.
           </p>
 
-          <form onSubmit={handlePinSubmit}>
+          <form onSubmit={handleCreateLogin}>
             <input
               type="password"
+              inputMode="numeric"
               maxLength="6"
-              placeholder="••••"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+              placeholder="Create Login PIN"
+              value={inputPin}
+              onChange={e => setInputPin(e.target.value.replace(/\D/g, ''))}
               className="pin-input"
               autoFocus
             />
+
             {error && <p className="error-msg">{error}</p>}
-            <button type="submit" className="primary-btn">
-              {savedPin ? 'Unlock' : 'Create Vault'}
+
+            <button className="primary-btn" type="submit">
+              Create Login PIN
             </button>
           </form>
         </div>
@@ -210,14 +333,206 @@ function App() {
     );
   }
 
-  // UNLOCKED GALLERY SCREEN
+  // Application Login Screen
+  if (screen === 'login') {
+    return (
+      <div className="lock-container">
+        <div className="lock-card">
+          <div className="lock-icon">🔑</div>
+          <h2>Application Login</h2>
+          <p className="subtitle">
+            Enter your Login PIN to continue.
+          </p>
+
+          <form onSubmit={handleLogin}>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength="6"
+              placeholder="Enter Login PIN"
+              value={inputPin}
+              onChange={e => setInputPin(e.target.value.replace(/\D/g, ''))}
+              className="pin-input"
+              autoFocus
+            />
+
+            {error && <p className="error-msg">{error}</p>}
+
+            <button className="primary-btn" type="submit">
+              Login
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // Normal Home Screen - No Photos
+  if (screen === 'home') {
+    return (
+      <div className="app-container">
+        <header className="navbar">
+          <div className="brand">
+            <span>🛡️</span>
+            <div>
+              <h1>Private Vault</h1>
+              <small>Welcome to your private space</small>
+            </div>
+          </div>
+
+          <div className="nav-actions">
+            <button
+              className="secondary-btn"
+              onClick={() => {
+                setCurrentPin('');
+                setNewPin('');
+                setError('');
+                setShowChangeLogin(true);
+              }}
+            >
+              Change Login PIN
+            </button>
+
+            <button
+              className="lock-btn"
+              onClick={() => {
+                setScreen('login');
+                setInputPin('');
+              }}
+            >
+              Log Out
+            </button>
+          </div>
+        </header>
+
+        <main className="gallery-section">
+          <div className="empty-state">
+            <div className="lock-icon">🔒</div>
+            <h2>Your Private Space</h2>
+            <p>Your photos are protected inside the vault.</p>
+
+            <button
+              className="primary-btn"
+              onClick={() => {
+                setInputPin('');
+                setError('');
+                setScreen('vault');
+              }}
+            >
+              Open Private Vault
+            </button>
+          </div>
+        </main>
+
+        {showChangeLogin && (
+          <div className="modal-backdrop" onClick={() => setShowChangeLogin(false)}>
+            <div className="lock-card" onClick={e => e.stopPropagation()}>
+              <h2>Change Login PIN</h2>
+
+              <form onSubmit={e => handleChangePin(e, 'login')}>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength="6"
+                  placeholder="Current Login PIN"
+                  value={currentPin}
+                  onChange={e => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                  className="pin-input"
+                />
+
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength="6"
+                  placeholder="New Login PIN"
+                  value={newPin}
+                  onChange={e => setNewPin(e.target.value.replace(/\D/g, ''))}
+                  className="pin-input"
+                />
+
+                {error && <p className="error-msg">{error}</p>}
+
+                <button className="primary-btn" type="submit">
+                  Update Login PIN
+                </button>
+
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => setShowChangeLogin(false)}
+                >
+                  Cancel
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Vault PIN Screen
+  if (screen === 'vault') {
+    return (
+      <div className="lock-container">
+        <div className="lock-card">
+          <div className="lock-icon">🔐</div>
+
+          <h2>{vaultPin ? 'Vault Locked' : 'Create Vault PIN'}</h2>
+
+          <p className="subtitle">
+            {vaultPin
+              ? 'Enter your separate Vault PIN.'
+              : 'Create a separate PIN for your private photos.'}
+          </p>
+
+          <form onSubmit={handleVaultSubmit}>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength="6"
+              placeholder="Enter Vault PIN"
+              value={inputPin}
+              onChange={e => setInputPin(e.target.value.replace(/\D/g, ''))}
+              className="pin-input"
+              autoFocus
+            />
+
+            {error && <p className="error-msg">{error}</p>}
+
+            <button className="primary-btn" type="submit" disabled={loading}>
+              {loading
+                ? 'Please wait...'
+                : vaultPin
+                  ? 'Unlock Vault'
+                  : 'Create Vault PIN'}
+            </button>
+          </form>
+
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              setScreen('home');
+              setInputPin('');
+              setError('');
+            }}
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Private Photo Gallery
   return (
     <div className="app-container">
       <header className="navbar">
         <div className="brand">
+          <span>🛡️</span>
           <div>
             <h1>Private Vault</h1>
-            <small>{photos.length} Photos • Auto-lock 60s</small>
+            <small>{photos.length} Photos • Auto-lock ON</small>
           </div>
         </div>
 
@@ -228,74 +543,62 @@ function App() {
               type="file"
               accept="image/*"
               multiple
-              onChange={handlePhotoUpload}
               hidden
+              onChange={handlePhotoUpload}
             />
           </label>
-          {authMode === 'real' && (
-            <button onClick={() => setShowSettings(true)} className="secondary-btn">
-              Security ⚙️
-            </button>
-          )}
-          <button onClick={() => setAuthMode('locked')} className="lock-btn">
-            Lock 🔒
+
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              setCurrentPin('');
+              setNewPin('');
+              setError('');
+              setShowChangeVault(true);
+            }}
+          >
+            Change Vault PIN
+          </button>
+
+          <button className="lock-btn" onClick={lockVault}>
+            Lock Vault 🔒
           </button>
         </div>
       </header>
 
-      {/* ALBUMS & SEARCH BAR */}
-      <div className="controls-bar">
-        <div className="album-tabs">
-          {ALBUMS.map((album) => (
-            <button
-              key={album}
-              onClick={() => setActiveAlbum(album)}
-              className={`tab-btn ${activeAlbum === album ? 'active' : ''}`}
-            >
-              {album}
-            </button>
-          ))}
-        </div>
-
-        <input
-          type="text"
-          placeholder="Search photo name..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="search-input"
-        />
-      </div>
-
-      {/* GALLERY GRID */}
       <main className="gallery-section">
-        {filteredPhotos.length === 0 ? (
+        {error && <p className="error-msg">{error}</p>}
+
+        {photos.length === 0 ? (
           <div className="empty-state">
-            <p>{activeAlbum} album is empty.</p>
-            <span>Click "+ Add Photos" to add photos to this album.</span>
+            <p>Your vault is empty.</p>
+            <span>Click "+ Add Photos" to add photos.</span>
           </div>
         ) : (
           <div className="photo-grid">
-            {filteredPhotos.map((photo) => (
-              <div key={photo.id} className="photo-card">
-                <span className="album-badge">{photo.album}</span>
+            {photos.map(photo => (
+              <div className="photo-card" key={photo.id}>
                 <img
                   src={photo.url}
                   alt={photo.name}
                   onClick={() => setSelectedPhoto(photo)}
                 />
+
                 <div className="photo-overlay">
                   <span>{photo.size}</span>
+
                   <div className="card-actions">
                     <button
-                      onClick={() => handleDownload(photo)}
                       className="icon-btn download-icon"
+                      onClick={() => handleDownload(photo)}
                       title="Download"
                     >
                       ⬇️
                     </button>
+
                     <button
-                      onClick={() => handleDelete(photo.id)}
                       className="icon-btn delete-icon"
+                      onClick={() => handleDelete(photo.id)}
                       title="Delete"
                     >
                       🗑️
@@ -308,26 +611,28 @@ function App() {
         )}
       </main>
 
-      {/* FULLSCREEN PREVIEW MODAL */}
       {selectedPhoto && (
         <div className="modal-backdrop" onClick={() => setSelectedPhoto(null)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
             <img src={selectedPhoto.url} alt={selectedPhoto.name} />
+
             <div className="modal-footer">
               <div>
                 <p>{selectedPhoto.name}</p>
-                <small>{selectedPhoto.album} • {selectedPhoto.date} • {selectedPhoto.size}</small>
+                <small>{selectedPhoto.date} • {selectedPhoto.size}</small>
               </div>
+
               <div className="modal-btns">
                 <button
-                  onClick={() => handleDownload(selectedPhoto)}
                   className="primary-btn small-btn"
+                  onClick={() => handleDownload(selectedPhoto)}
                 >
                   Download
                 </button>
+
                 <button
-                  onClick={() => setSelectedPhoto(null)}
                   className="close-btn"
+                  onClick={() => setSelectedPhoto(null)}
                 >
                   Close
                 </button>
@@ -337,50 +642,45 @@ function App() {
         </div>
       )}
 
-      {/* SECURITY SETTINGS MODAL (REAL PIN + DECOY PIN) */}
-      {showSettings && (
-        <div className="modal-backdrop" onClick={() => setShowSettings(false)}>
-          <div className="lock-card settings-card" onClick={(e) => e.stopPropagation()}>
-            <h2>Security Settings</h2>
-            <p className="subtitle">Set your Master PIN and Decoy PIN.</p>
+      {showChangeVault && (
+        <div className="modal-backdrop" onClick={() => setShowChangeVault(false)}>
+          <div className="lock-card" onClick={e => e.stopPropagation()}>
+            <h2>Change Vault PIN</h2>
 
-            <form onSubmit={handleSaveSettings}>
-              <div className="input-group">
-                <label>New Master PIN (Real Vault)</label>
-                <input
-                  type="password"
-                  maxLength="6"
-                  placeholder="Leave blank to keep current"
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                  className="text-input"
-                />
-              </div>
+            <form onSubmit={e => handleChangePin(e, 'vault')}>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength="6"
+                placeholder="Current Vault PIN"
+                value={currentPin}
+                onChange={e => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                className="pin-input"
+              />
 
-              <div className="input-group">
-                <label>Fake Decoy PIN {decoyPin ? '(Active ✅)' : '(Not Set)'}</label>
-                <input
-                  type="password"
-                  maxLength="6"
-                  placeholder="Shows empty vault when entered"
-                  value={newDecoyPin}
-                  onChange={(e) => setNewDecoyPin(e.target.value.replace(/\D/g, ''))}
-                  className="text-input"
-                />
-              </div>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength="6"
+                placeholder="New Vault PIN"
+                value={newPin}
+                onChange={e => setNewPin(e.target.value.replace(/\D/g, ''))}
+                className="pin-input"
+              />
 
-              <div className="modal-btns">
-                <button type="submit" className="primary-btn">
-                  Save Settings
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(false)}
-                  className="secondary-btn"
-                >
-                  Cancel
-                </button>
-              </div>
+              {error && <p className="error-msg">{error}</p>}
+
+              <button className="primary-btn" type="submit">
+                Update Vault PIN
+              </button>
+
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setShowChangeVault(false)}
+              >
+                Cancel
+              </button>
             </form>
           </div>
         </div>
